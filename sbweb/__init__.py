@@ -1,2 +1,2 @@
 """SingBox Web — a v2rayN-like web client built on top of singbox2proxy / sing-box."""
-VERSION = "0.1.1"
+VERSION = "0.2.0"
