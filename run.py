@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """SingBox Web launcher.  python run.py [--host 127.0.0.1] [--port 8787] [--data ./data]"""
 import argparse
+import os
+import shutil
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -10,6 +13,26 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sbweb.app import create_app  # noqa: E402
+
+
+def _open_in_chrome(target_url: str):
+    chrome = shutil.which("chrome") or shutil.which("google-chrome")
+    if not chrome and os.name == "nt":
+        for p in (
+            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+        ):
+            if os.path.isfile(p):
+                chrome = p
+                break
+    if chrome:
+        try:
+            subprocess.Popen([chrome, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return
+        except OSError:
+            pass
+    webbrowser.open(target_url)
 
 
 def main():
@@ -31,7 +54,8 @@ def main():
         print("  WARNING: listening on a non-loopback address; protect it (token is required, but use HTTPS / a VPN / firewall).")
     print()
     if a.open:
-        threading.Timer(1.0, lambda: webbrowser.open(url + ("" if a.no_auth else f"#token={token}"))).start()
+        full_url = url + ("" if a.no_auth else f"#token={token}")
+        threading.Timer(1.0, lambda: _open_in_chrome(full_url)).start()
     uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
 
 

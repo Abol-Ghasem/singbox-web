@@ -413,10 +413,12 @@ class CoreManager:
         ver = await asyncio.to_thread(self.version, exe)
         timeout_ms = int(float(st.get("test_timeout", 8)) * 1000)
         url = st.get("test_url") or "https://www.gstatic.com/generate_204"
-        conc = int(st.get("test_concurrency", 12))
+        # Cap real-delay concurrency to avoid saturating the local network / Clash API,
+        # which causes all configs to time out when testing many servers at once.
+        conc = max(1, min(int(st.get("test_concurrency", 4)), 4))
         results: dict = {}
-        for i in range(0, len(items), 150):   # chunk so a single core never loads thousands of outbounds
-            chunk = items[i:i + 150]
+        for i in range(0, len(items), 50):   # chunk so a single core never loads too many outbounds
+            chunk = items[i:i + 50]
             port, secret = free_port(), secrets.token_hex(8)
             cfg, errors = configgen.build_test_config({s["id"]: s["link"] for s in chunk}, ver, port, secret)
             for sid, err in errors.items():
