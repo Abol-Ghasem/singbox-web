@@ -1,0 +1,5 @@
+fastapi>=0.110
+uvicorn>=0.27
+httpx>=0.27
+qrcode>=7
+singbox2proxy>=0.3

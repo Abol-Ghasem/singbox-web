@@ -204,6 +204,45 @@ def test_delay_tests_real_and_tcp(env):
     assert c.post("/api/servers/remove-failed").json()["removed"] == 1
 
 
+def test_real_isolates_bad_configs(env):
+    """One link the core rejects must not fail the delay test for the whole batch."""
+    c, app = env
+    txt = "\n".join([vless("ok1.example.com", "OK1"), vless("invalid.example.com", "BAD"), vless("ok2.example.com", "OK2")])
+    c.post("/api/servers/import", json={"text": txt})
+    assert c.post("/api/servers/test", json={"mode": "real"}).json()["started"] == 3
+    wait_tests(c, None, app)
+    d = {s["name"]: (s["delay"], s["error"]) for s in c.get("/api/servers").json()}
+    assert d["OK1"][0] == 42 and d["OK2"][0] == 42
+    assert d["BAD"][0] == -1 and "invalid" in d["BAD"][1].lower()
+
+
+def test_real_retries_timed_out_servers(env):
+    """Servers that timed out under concurrency get one gentle retry and come back."""
+    c, app = env
+    txt = "\n".join([vless("ok.example.com", "OK"), vless("flaky1.example.com", "F1"), vless("flaky2.example.com", "F2")])
+    c.post("/api/servers/import", json={"text": txt})
+    assert c.post("/api/servers/test", json={"mode": "real"}).json()["started"] == 3
+    wait_tests(c, None, app)
+    d = {s["name"]: s["delay"] for s in c.get("/api/servers").json()}
+    assert d == {"OK": 42, "F1": 42, "F2": 42}
+    assert any("retrying 2 timed-out" in x["line"] for x in app.state.core.logs)
+
+
+def test_real_backs_off_when_wave_floods_with_timeouts(env):
+    """A wave that floods with timeouts halves the concurrency for the next waves."""
+    c, app = env
+    # use a high concurrency explicitly: with it, a flooded wave must halve the concurrency
+    assert c.put("/api/settings", json={"test_concurrency": 12}).status_code == 200
+    links = [vless("ok1.example.com", "OK1"), vless("ok2.example.com", "OK2")]
+    links += [vless(f"flaky{i}.example.com", f"F{i}") for i in range(1, 11)]
+    c.post("/api/servers/import", json={"text": "\n".join(links)})
+    assert c.post("/api/servers/test", json={"mode": "real"}).json()["started"] == 12
+    wait_tests(c, None, app, timeout=30)
+    d = {s["name"]: s["delay"] for s in c.get("/api/servers").json()}
+    assert len(d) == 12 and all(v == 42 for v in d.values())
+    assert any("lowering concurrency to 6" in x["line"] for x in app.state.core.logs)
+
+
 def test_backup_restore(env):
     c, _ = env
     c.post("/api/servers/import", json={"text": vless("bk.example.com")})
