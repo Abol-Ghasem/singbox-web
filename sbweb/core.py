@@ -604,3 +604,228 @@ class CoreManager:
                         proc.kill()
                 shutil.rmtree(tmp, ignore_errors=True)
         return results
+
+    # ------------------------------------------------------------------ speed tests
+    SPEED_SELECTOR_TAG = "speed-sel"
+
+    async def test_speed(self, items: list[dict]) -> dict:
+        """Speed test multiple configs:
+        1) Real ping (through sing-box) on every requested config.
+        2) Drop every config whose ping is -1 (failed) and sort the rest by best (lowest) ping first.
+        3) Run the download test ONE BY ONE in that order, through a throw-away sing-box core
+           (loopback-only mixed inbound -> selector -> tested outbound), so each download truly
+           goes through that config. Per-server byte and duration budgets cap data usage, and
+           results are persisted after every step so cancelling keeps what already finished.
+        """
+        exe = self.find_executable()
+        if not exe:
+            raise CoreError("sing-box executable not found (needed for speed tests); install the core in Settings")
+        st = self.store.settings
+        url_tpl = st.get("speed_test_url") or "https://speed.cloudflare.com/__down?bytes={bytes}"
+        try:
+            mb = min(50.0, max(0.5, float(st.get("speed_test_mb") or 2)))
+        except (TypeError, ValueError):
+            mb = 2.0
+        try:
+            secs = min(60.0, max(1.0, float(st.get("speed_test_seconds") or 8)))
+        except (TypeError, ValueError):
+            secs = 8.0
+        max_bytes = int(round(mb * 1024 * 1024))
+
+        for s in items:
+            rec = self.store.server(s["id"])
+            if rec is not None:
+                rec["speed"], rec["speed_error"] = None, ""
+        self.emit({"t": "test_phase", "phase": "ping"})
+        ping = await self.test_real(items)
+        now_ts = int(time.time())
+        results: dict = {}
+        ranked: list[tuple[float, int, dict]] = []
+        for idx, s in enumerate(items):
+            sid = s["id"]
+            pr = ping.get(sid) or {"delay": -1, "error": "not tested"}
+            d = pr.get("delay")
+            rec = self.store.server(sid)
+            if rec is not None:
+                rec.update(delay=d, error=pr.get("error", ""), tested=now_ts)
+            results[sid] = {"delay": d, "speed": None, "speed_error": ""}
+            # -1 (and any negative/None) ping means failed: never spend traffic testing it.
+            if isinstance(d, (int, float)) and not isinstance(d, bool) and d >= 0:
+                ranked.append((d, idx, s))
+
+        # Stable sort by ascending ping: lowest/best ping goes first; ties keep original order.
+        ranked.sort(key=lambda x: (x[0], x[1]))
+        queue = [s for _, _, s in ranked]
+        self.store.save()
+        self.emit({"t": "test_phase", "phase": "speed", "total": len(queue)})
+        if not queue:
+            self.log("speed test: no configs with a successful ping (all -1); skipped downloads", "app")
+            return results
+
+        self.log(f"speed test: {len(queue)} config(s) to test one by one (best ping first; -1 skipped)", "app")
+        ver = await asyncio.to_thread(self.version, exe)
+        clash_client = self.local_http()
+        done_n = 0
+
+        for off in range(0, len(queue), 150):  # bound outbounds per throw-away core
+            chunk = queue[off:off + 150]
+            port, in_port, secret = free_port(), free_port(), secrets.token_hex(8)
+            while in_port == port:
+                in_port = free_port()
+            cfg, errors = configgen.build_speed_config(
+                {s["id"]: s["link"] for s in chunk}, ver, port, secret, in_port, self.SPEED_SELECTOR_TAG)
+            good_chunk = []
+            for s in chunk:
+                sid = s["id"]
+                if sid in errors:
+                    done_n += 1
+                    err_txt = str(errors[sid])[:200]
+                    self._save_speed(sid, -1, err_txt)
+                    results[sid].update(speed=-1, speed_error=err_txt)
+                    self.emit({"t": "speed", "id": sid, "speed": -1, "speed_error": err_txt})
+                else:
+                    good_chunk.append(s)
+            if not good_chunk:
+                continue
+
+            tmp = tempfile.mkdtemp(prefix="sbspeed-")
+            cfg_path = os.path.join(tmp, "c.json")
+            Path(cfg_path).write_text(json.dumps(cfg), "utf-8")
+            proc = await asyncio.to_thread(self._spawn, exe, cfg_path, tmp)
+            out_lines: deque = deque(maxlen=20)
+
+            def drain(p=proc, o=out_lines):
+                for ln in p.stdout:  # type: ignore[union-attr]
+                    o.append(ln.strip())
+            threading.Thread(target=drain, daemon=True).start()
+            try:
+                try:
+                    await self._wait_ready(proc, port, secret, 15)
+                except CoreError as e:
+                    tail = " | ".join(out_lines)
+                    msg = (f"{e}: {tail}" if tail else str(e))[:200]
+                    self.log(f"speed test core failed to start: {msg}", "app")
+                    for s in good_chunk:
+                        done_n += 1
+                        self._save_speed(s["id"], -1, msg)
+                        results[s["id"]].update(speed=-1, speed_error=msg)
+                        self.emit({"t": "speed", "id": s["id"], "speed": -1, "speed_error": msg})
+                    continue
+
+                for s in good_chunk:
+                    sid = s["id"]
+                    done_n += 1
+                    self.emit({"t": "speed_start", "id": sid})
+                    if proc.poll() is not None:
+                        r = {"speed": -1, "speed_error": "core exited during speed test"}
+                    else:
+                        tag = f"t-{sid}"
+                        try:
+                            sr = await clash_client.put(
+                                f"http://127.0.0.1:{port}/proxies/{up.quote(self.SPEED_SELECTOR_TAG, safe='')}",
+                                json={"name": tag}, headers={"Authorization": f"Bearer {secret}"}, timeout=10)
+                            if sr.status_code not in (200, 204):
+                                r = {"speed": -1, "speed_error": f"selector switch failed (HTTP {sr.status_code})"}
+                            else:
+                                r = await self._speed_download(
+                                    f"http://127.0.0.1:{in_port}", url_tpl, max_bytes, secs, sid=sid)
+                        except Exception as e:  # noqa: BLE001 (CancelledError is BaseException -> propagates)
+                            r = {"speed": -1, "speed_error": f"{type(e).__name__}: {e}"[:200]}
+
+                    sp, err = r["speed"], r.get("speed_error", "")
+                    self._save_speed(sid, sp, err)
+                    results[sid].update(speed=sp, speed_error=err)
+                    self.emit({"t": "speed", "id": sid, "speed": sp, "speed_error": err})
+                    label = s.get("name") or sid
+                    if sp is not None and sp >= 0:
+                        self.log(f"speed {done_n}/{len(queue)}: {label} -> {sp:.2f} Mbps ({r.get('bytes', 0)} B)", "app")
+                    else:
+                        self.log(f"speed {done_n}/{len(queue)}: {label} -> failed ({err})", "app")
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        await asyncio.to_thread(proc.wait, 4)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                shutil.rmtree(tmp, ignore_errors=True)
+        return results
+
+    def _save_speed(self, sid: str, speed, error: str):
+        rec = self.store.server(sid)
+        if rec is not None:
+            rec.update(speed=speed, speed_error=error or "")
+            self.store.save()
+
+    async def _speed_download(self, proxy_url: Optional[str], url_template: str,
+                              max_bytes: int, max_seconds: float, sid: Optional[str] = None) -> dict:
+        """Stream at most `max_bytes` (and at most `max_seconds` wall-clock time) through `proxy_url`.
+
+        Why each guard exists:
+        - client-side byte cutoff + immediate close: protects the user's quota even if the origin
+          ignores our `Range` header and keeps streaming a multi-GB file;
+        - wall-clock deadline (not only read-idle timeout): a slow server dripping 1KB every 7s
+          cannot keep downloading forever just to finish a file;
+        - `Accept-Encoding: identity` + `aiter_raw`: prevents compressible zero-filled test files
+          from being inflated by gzip/br decompression into fake 'thousands of Mbps' numbers;
+        - fresh AsyncClient per call with `trust_env=False` and `Connection: close`: never reuses
+          the previous server's HTTP CONNECT tunnel (which would measure the wrong proxy!) and
+          never gets redirected through OS/system proxy env vars;
+        - timing starts at first body byte (`t_first`), excluding proxy/TLS handshake so latency
+          does not masquerade as bandwidth; on disk nothing is written.
+        """
+        max_bytes = max(1, int(max_bytes))
+        max_seconds = max(0.2, float(max_seconds))
+        url = url_template.replace("{bytes}", str(max_bytes)) if "{bytes}" in url_template else url_template
+        if not url.lower().startswith(("http://", "https://")):
+            return {"speed": -1, "speed_error": "speed_test_url must be http(s)", "bytes": 0}
+        headers = {
+            "Range": f"bytes=0-{max_bytes - 1}",
+            "Accept-Encoding": "identity",
+            "Connection": "close",
+            "User-Agent": "SingBox-Web-SpeedTest",
+        }
+        try:
+            async with httpx.AsyncClient(
+                proxy=proxy_url, trust_env=False, verify=False, http2=False,
+                timeout=httpx.Timeout(connect=min(15.0, max_seconds), read=max_seconds,
+                                      write=max_seconds, pool=max_seconds),
+            ) as client:
+                t_req0 = time.perf_counter()
+                async with client.stream("GET", url, headers=headers) as r:
+                    if not (200 <= r.status_code < 300):
+                        return {"speed": -1, "speed_error": f"HTTP {r.status_code}", "bytes": 0}
+                    downloaded = 0
+                    t_first = None
+                    t_last = None
+                    last_emit = t_req0
+                    async for chunk in r.aiter_raw(chunk_size=65536):
+                        if not chunk:
+                            continue
+                        t_now = time.perf_counter()
+                        if t_first is None:
+                            t_first = t_now
+                        downloaded += min(len(chunk), max_bytes - downloaded)
+                        t_last = time.perf_counter()
+                        if downloaded >= max_bytes or (t_last - t_req0) >= max_seconds:
+                            break
+                        if sid and t_last - last_emit >= 0.25 and t_last > t_first:
+                            last_emit = t_last
+                            live = round(downloaded * 8.0 / max(t_last - t_first, 0.01) / 1_000_000, 2)
+                            self.emit({"t": "speed_live", "id": sid, "speed": live})
+                    if downloaded <= 0 or t_first is None or t_last is None:
+                        return {"speed": -1, "speed_error": "no data received", "bytes": 0}
+                    # Count only bytes up to the byte budget (never credit chunk overshoot)
+                    counted = min(downloaded, max_bytes)
+                    elapsed = max(t_last - t_first, 0.01)
+                    mbps = round(counted * 8.0 / elapsed / 1_000_000, 2)
+                    return {"speed": max(0.01, mbps), "speed_error": "", "bytes": counted}
+        except Exception as e:  # noqa: BLE001
+            err = type(e).__name__
+            msg = str(e).strip()
+            return {"speed": -1, "speed_error": (f"{err}: {msg}" if msg else err)[:200], "bytes": 0}

@@ -16,7 +16,7 @@ def make_server(link: str, sub: Optional[str], name: Optional[str] = None) -> di
         meta["name"] = name
     return {
         "id": new_id(), "link": link, "sub": sub, "key": L.dedupe_key(link), "added": int(time.time()),
-        "delay": None, "error": "", "tested": None, **meta,
+        "delay": None, "error": "", "tested": None, "speed": None, "speed_error": "", **meta,
     }
 
 

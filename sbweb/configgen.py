@@ -217,3 +217,28 @@ def build_test_config(links: dict[str, str], ver: tuple, clash_port: int, secret
         cfg["route"]["default_domain_resolver"] = {"server": "local"}
         cfg["dns"] = {"servers": [{"type": "local", "tag": "local"}]}
     return cfg, errors
+
+
+def build_speed_config(links: dict[str, str], ver: tuple, clash_port: int, secret: str,
+                       inbound_port: int, selector_tag: str = "speed-sel") -> tuple[dict, dict[str, str]]:
+    """Throw-away config for speed tests: a loopback-only mixed inbound routed ONLY to a
+    selector over the given links. Switching the selector via the Clash API lets us measure
+    each proxy one by one in one core, without touching the user's main core/system proxy."""
+    cfg, errors = build_test_config(links, ver, clash_port, secret)
+    tags = [f"t-{sid}" for sid in links if sid not in errors]
+    sel_tags = tags or ["direct"]
+    cfg["outbounds"].insert(0, {
+        "type": "selector",
+        "tag": selector_tag,
+        "outbounds": sel_tags,
+        "default": sel_tags[0],
+        "interrupt_exist_connections": True,
+    })
+    cfg["inbounds"] = [{
+        "type": "mixed",
+        "tag": "speed-in",
+        "listen": "127.0.0.1",
+        "listen_port": int(inbound_port),
+    }]
+    cfg["route"]["final"] = selector_tag
+    return cfg, errors

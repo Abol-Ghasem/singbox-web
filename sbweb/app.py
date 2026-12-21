@@ -56,7 +56,7 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
     data_dir = Path(data_dir)
     store = Store(data_dir / "config.json")
     core = CoreManager(store, data_dir)
-    tests = {"task": None, "running": False}
+    tests = {"task": None, "running": False, "mode": None}
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -69,6 +69,11 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
                 pass
         yield
         bg.cancel()
+        tt = tests.get("task")
+        if tt and not tt.done():
+            tt.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await tt
         await core.stop()
         await core.aclose()
         store.save()
@@ -111,6 +116,7 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
             "version": VERSION, "core": core.state(), "settings": store.settings, "active": store.data.get("active"),
             "subscriptions": store.subs, "counts": {"servers": len(store.servers)},
             "stats": store.data.get("stats"), "testing": tests["running"],
+            "test_mode": tests["mode"] if tests["running"] else None,
         }
 
     @app.get("/api/servers", dependencies=[api])
@@ -154,7 +160,10 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
             meta = L.meta_from_link(link)
         except Exception as e:  # noqa: BLE001
             raise HTTPException(400, str(e))
+        old_link = s["link"]
         s.update(link=link, key=L.dedupe_key(link), **meta)
+        if link != old_link:
+            s["speed"], s["speed_error"] = None, ""
         if b.sub is not None:
             s["sub"] = b.sub or None
         store.save()
@@ -179,7 +188,8 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
         s = store.server(sid)
         if not s:
             raise HTTPException(404, "not found")
-        c = {**s, "id": new_id(), "name": s["name"] + " (copy)", "added": int(time.time()), "delay": None}
+        c = {**s, "id": new_id(), "name": s["name"] + " (copy)", "added": int(time.time()), "delay": None,
+             "speed": None, "speed_error": ""}
         c["link"] = L.rename_link(s["link"], c["name"])
         # a copy must survive de-duplication: tweak the key
         c["key"] = s["key"] + "c"
@@ -247,24 +257,33 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
     async def test_servers(b: TestBody):
         if tests["running"]:
             raise HTTPException(409, "a test is already running")
+        if b.mode not in ("real", "tcp", "speed"):
+            raise HTTPException(400, "invalid test mode")
         ids = set(b.ids)
         items = [s for s in store.servers if not ids or s["id"] in ids]
         if not items:
             raise HTTPException(400, "no servers")
         for s in items:
             s["delay"], s["error"] = None, ""
+            if b.mode == "speed":
+                s["speed"], s["speed_error"] = None, ""
+        tests["running"], tests["mode"] = True, b.mode
         core.emit({"t": "servers"})
 
         async def runner():
-            tests["running"] = True
             core.emit({"t": "state"})
             try:
-                res = await (core.test_real(items) if b.mode == "real" else core.test_tcp(items))
-                for sid, r in res.items():
-                    s = store.server(sid)
-                    if s:
-                        s.update(delay=r["delay"], error=r["error"], tested=int(time.time()))
-                store.save()
+                if b.mode == "speed":
+                    # test_speed pings first, skips -1, then tests best-ping first one by one
+                    # and persists every step itself (so cancelling keeps finished results).
+                    await core.test_speed(items)
+                else:
+                    res = await (core.test_real(items) if b.mode == "real" else core.test_tcp(items))
+                    for sid, r in res.items():
+                        s = store.server(sid)
+                        if s:
+                            s.update(delay=r["delay"], error=r["error"], tested=int(time.time()))
+                    store.save()
                 core.emit({"t": "test_done", "ok": True})
             except asyncio.CancelledError:
                 core.emit({"t": "test_done", "ok": False, "error": "cancelled"})
@@ -272,7 +291,8 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
             except Exception as e:  # noqa: BLE001
                 core.emit({"t": "test_done", "ok": False, "error": str(e)})
             finally:
-                tests["running"] = False
+                tests["running"], tests["mode"] = False, None
+                store.save()
                 core.emit({"t": "servers"})
                 core.emit({"t": "state"})
 
@@ -458,6 +478,23 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
             raise HTTPException(400, "invalid system_proxy")
         if merged["mode"] not in ("single", "auto"):
             raise HTTPException(400, "invalid mode")
+        # Speed-test budgets stay bounded so a bad value cannot eat the user's data allowance.
+        try:
+            mb = float(merged.get("speed_test_mb", 2))
+            assert 0.5 <= mb <= 50
+            merged["speed_test_mb"] = int(mb) if mb.is_integer() else round(mb, 2)
+        except Exception:
+            raise HTTPException(400, "speed_test_mb must be between 0.5 and 50 MB")
+        try:
+            secs = float(merged.get("speed_test_seconds", 8))
+            assert 1 <= secs <= 60
+            merged["speed_test_seconds"] = int(secs) if secs.is_integer() else round(secs, 1)
+        except Exception:
+            raise HTTPException(400, "speed_test_seconds must be between 1 and 60")
+        surl = str(merged.get("speed_test_url") or "").strip()
+        if not surl.lower().startswith(("http://", "https://")):
+            raise HTTPException(400, "speed_test_url must be http(s)")
+        merged["speed_test_url"] = surl
         changed = {k for k in new if store.settings.get(k) != merged[k]}
         store.settings.update(merged)
         store.save()
