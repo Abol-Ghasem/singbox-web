@@ -50,7 +50,7 @@ class CoreManager:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.rs_dir.mkdir(parents=True, exist_ok=True)
         self.proc: Optional[subprocess.Popen] = None
-        self.logs: deque = deque(maxlen=3000)
+        self.logs: deque = deque(maxlen=1000)
         self.subscribers: set[asyncio.Queue] = set()
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self.clash_port = 0
@@ -66,6 +66,19 @@ class CoreManager:
         self._lock = asyncio.Lock()
         self.installing = False
         self.warnings: list[str] = []
+        self._ver_cache: tuple = (None, None)
+        self._http: Optional[httpx.AsyncClient] = None
+
+    def local_http(self) -> httpx.AsyncClient:
+        """One reused client for the local Clash API. Plain http://127.0.0.1 only, so no TLS
+        context is needed (verify=False); never use it for remote URLs."""
+        if self._http is None or self._http.is_closed:
+            self._http = httpx.AsyncClient(trust_env=False, verify=False, timeout=10)
+        return self._http
+
+    async def aclose(self):
+        if self._http is not None:
+            await self._http.aclose()
 
     # ------------------------------------------------------------------ events/logs
     def bind_loop(self, loop):
@@ -79,7 +92,7 @@ class CoreManager:
                 pass
 
     def _emit_threadsafe(self, event: dict):
-        if self.loop and not self.loop.is_closed():
+        if self.subscribers and self.loop and not self.loop.is_closed():
             self.loop.call_soon_threadsafe(self.emit, event)
 
     def log(self, line: str, src: str = "core"):
@@ -106,8 +119,15 @@ class CoreManager:
         if not exe:
             return None
         try:
+            info = os.stat(exe)
+            key = (exe, info.st_mtime_ns, info.st_size)
+            if self._ver_cache[0] == key:
+                return self._ver_cache[1]
             r = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=10, creationflags=CREATE_NO_WINDOW)
-            return r.stdout.splitlines()[0].strip() if r.stdout else None
+            text = r.stdout.splitlines()[0].strip() if r.stdout else None
+            if text:
+                self._ver_cache = (key, text)
+            return text
         except Exception:
             return None
 
@@ -287,18 +307,18 @@ class CoreManager:
     async def _wait_ready(self, proc, port, secret, timeout):
         end = time.time() + timeout
         # trust_env=False: talks to localhost only, must never be hijacked by HTTP(S)_PROXY env vars
-        async with httpx.AsyncClient(timeout=1.5, trust_env=False) as c:
-            while time.time() < end:
-                if proc.poll() is not None:
-                    tail = " | ".join(x["line"] for x in list(self.logs)[-4:])
-                    raise CoreError(f"sing-box exited during startup: {tail}")
-                try:
-                    r = await c.get(f"http://127.0.0.1:{port}/version", headers={"Authorization": f"Bearer {secret}"})
-                    if r.status_code == 200:
-                        return
-                except httpx.HTTPError:
-                    pass
-                await asyncio.sleep(0.25)
+        c = self.local_http()
+        while time.time() < end:
+            if proc.poll() is not None:
+                tail = " | ".join(x["line"] for x in list(self.logs)[-4:])
+                raise CoreError(f"sing-box exited during startup: {tail}")
+            try:
+                r = await c.get(f"http://127.0.0.1:{port}/version", headers={"Authorization": f"Bearer {secret}"}, timeout=1.5)
+                if r.status_code == 200:
+                    return
+            except httpx.HTTPError:
+                pass
+            await asyncio.sleep(0.25)
         raise CoreError("sing-box did not become ready in time")
 
     async def stop(self):
@@ -326,6 +346,8 @@ class CoreManager:
         self.started_at = None
 
     def _flush_stats(self):
+        if not (self.session_totals["up"] or self.session_totals["down"]):
+            return
         s = self.store.data.setdefault("stats", {"up_total": 0, "down_total": 0})
         s["up_total"] += self.session_totals["up"]
         s["down_total"] += self.session_totals["down"]
@@ -361,9 +383,7 @@ class CoreManager:
     async def clash(self, method: str, path: str, **kw):
         if not self.running:
             raise CoreError("core is not running")
-        async with httpx.AsyncClient(timeout=10, trust_env=False) as c:
-            r = await c.request(method, self.clash_url(path), headers=self.headers(), **kw)
-            return r
+        return await self.local_http().request(method, self.clash_url(path), headers=self.headers(), **kw)
 
     async def ip_check(self) -> dict:
         if not self.running:
@@ -474,31 +494,32 @@ class CoreManager:
           (3 or fewer), which is the range that reliably works even on weak machines/lines.
         """
         async def run_wave(batch: list[dict], c: int, stagger: float):
-            async with httpx.AsyncClient(timeout=timeout_ms / 1000 + 5, trust_env=False) as client:
-                async def one(idx: int, s: dict):
-                    if stagger and idx:
-                        await asyncio.sleep(idx * stagger)
-                    tag = up.quote(f"t-{s['id']}", safe="")
+            client = self.local_http()
+            async def one(idx: int, s: dict):
+                if stagger and idx:
+                    await asyncio.sleep(idx * stagger)
+                tag = up.quote(f"t-{s['id']}", safe="")
+                try:
+                    r = await client.get(f"http://127.0.0.1:{port}/proxies/{tag}/delay",
+                                         params={"url": url, "timeout": timeout_ms},
+                                         timeout=timeout_ms / 1000 + 5,
+                                         headers={"Authorization": f"Bearer {secret}"})
                     try:
-                        r = await client.get(f"http://127.0.0.1:{port}/proxies/{tag}/delay",
-                                             params={"url": url, "timeout": timeout_ms},
-                                             headers={"Authorization": f"Bearer {secret}"})
-                        try:
-                            j = r.json()
-                        except Exception:  # noqa: BLE001
-                            j = {}
-                        if r.status_code == 200 and "delay" in j:
-                            res = {"delay": int(j["delay"]), "error": ""}
-                        else:
-                            res = {"delay": -1, "error": str(j.get("message") or f"HTTP {r.status_code}")[:200]}
-                    except Exception as e:  # noqa: BLE001
-                        err = type(e).__name__
-                        if err == "ConnectError" and proc.poll() is not None:
-                            err = "core exited during test"
-                        res = {"delay": -1, "error": err}
-                    results[s["id"]] = res
-                    self.emit({"t": "delay", "id": s["id"], **res})
-                await asyncio.gather(*(one(i, s) for i, s in enumerate(batch)))
+                        j = r.json()
+                    except Exception:  # noqa: BLE001
+                        j = {}
+                    if r.status_code == 200 and "delay" in j:
+                        res = {"delay": int(j["delay"]), "error": ""}
+                    else:
+                        res = {"delay": -1, "error": str(j.get("message") or f"HTTP {r.status_code}")[:200]}
+                except Exception as e:  # noqa: BLE001
+                    err = type(e).__name__
+                    if err == "ConnectError" and proc.poll() is not None:
+                        err = "core exited during test"
+                    res = {"delay": -1, "error": err}
+                results[s["id"]] = res
+                self.emit({"t": "delay", "id": s["id"], **res})
+            await asyncio.gather(*(one(i, s) for i, s in enumerate(batch)))
 
         attempt_c: dict[str, int] = {}
         pending, c, timed_out = list(items), max(1, conc), []

@@ -70,6 +70,7 @@ def create_app(data_dir: str | Path = "data", auth: bool = True) -> FastAPI:
         yield
         bg.cancel()
         await core.stop()
+        await core.aclose()
         store.save()
 
     app = FastAPI(title="SingBox Web", version=VERSION, lifespan=lifespan)

@@ -56,7 +56,8 @@ def main():
     if a.open:
         full_url = url + ("" if a.no_auth else f"#token={token}")
         threading.Timer(1.0, lambda: _open_in_chrome(full_url)).start()
-    uvicorn.run(app, host=a.host, port=a.port, log_level="warning")
+    uvicorn.run(app, host=a.host, port=a.port, log_level="warning", access_log=False,
+                ws_per_message_deflate=False)  # loopback UI: compression only costs RAM/CPU
 
 
 if __name__ == "__main__":
