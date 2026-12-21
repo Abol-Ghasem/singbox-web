@@ -413,12 +413,14 @@ class CoreManager:
         ver = await asyncio.to_thread(self.version, exe)
         timeout_ms = int(float(st.get("test_timeout", 8)) * 1000)
         url = st.get("test_url") or "https://www.gstatic.com/generate_204"
-        # Cap real-delay concurrency to avoid saturating the local network / Clash API,
-        # which causes all configs to time out when testing many servers at once.
+        # Run real-delay tests in small batches (max 4 outbounds per temporary sing-box
+        # process) so behavior matches testing 3-4 servers at a time and avoids one bad
+        # outbound or large batch causing all configs to fail/time out together.
         conc = max(1, min(int(st.get("test_concurrency", 4)), 4))
+        batch_size = conc
         results: dict = {}
-        for i in range(0, len(items), 50):   # chunk so a single core never loads too many outbounds
-            chunk = items[i:i + 50]
+        for i in range(0, len(items), batch_size):
+            chunk = items[i:i + batch_size]
             port, secret = free_port(), secrets.token_hex(8)
             cfg, errors = configgen.build_test_config({s["id"]: s["link"] for s in chunk}, ver, port, secret)
             for sid, err in errors.items():
@@ -441,8 +443,11 @@ class CoreManager:
                 try:
                     await self._wait_ready(proc, port, secret, 15)
                 except CoreError as e:
+                    tail = " | ".join(out_lines)
+                    msg = f"{e}: {tail}" if tail else str(e)
+                    self.log(f"real-delay batch failed to start: {msg}", "app")
                     for s in valid:
-                        results[s["id"]] = {"delay": -1, "error": str(e)[:200]}
+                        results[s["id"]] = {"delay": -1, "error": msg[:200]}
                         self.emit({"t": "delay", "id": s["id"], **results[s["id"]]})
                     continue
                 sem = asyncio.Semaphore(conc)
