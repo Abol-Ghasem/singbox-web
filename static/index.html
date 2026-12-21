@@ -262,6 +262,7 @@ h2{margin:0;font-size:15px}
       <div class="toolbar">
         <button class="btn pri" id="addBtn">＋ <span data-t="add"></span> ▾</button>
         <button class="btn" id="testBtn"><span data-t="test"></span> ▾</button>
+        <button class="btn" id="spdBtn">⚡ <span data-t="test_speed"></span></button>
         <button class="btn" id="updSubsBtn" data-t="update_subs"></button>
         <button class="btn" id="moreBtn" data-t="more"></button>
         <input type="text" id="search" data-tp="search" style="min-width:180px;flex:1;max-width:320px">
@@ -269,6 +270,7 @@ h2{margin:0;font-size:15px}
         <button class="btn red sm" id="delSelBtn" style="display:none"></button>
       </div>
       <div class="tabs" id="tabs"></div>
+      <div id="spdBar" class="hint" style="display:none;padding:8px 12px;background:var(--panel2);border:1px solid var(--acc);border-radius:var(--r-xs)"></div>
       <div class="tablewrap"><table><thead><tr id="thead"></tr></thead><tbody id="tbody"></tbody></table><div class="empty" id="empty" style="display:none"></div></div>
       <div class="table-hint" data-t="tbl_hint"></div>
     </section>
@@ -321,6 +323,16 @@ fa:{nav_servers:"سرورها",nav_subs:"اشتراک‌ها",nav_routing:"مس�
  add:"افزودن",test:"تست",update_subs:"به‌روزرسانی اشتراک‌ها",more:"بیشتر",search:"جستجو…",filter:"فیلتر…",
  add_clip:"چسباندن لینک / وارد کردن از کلیپ‌بورد",add_manual:"افزودن دستی (فرم)",add_file:"وارد کردن از فایل",add_sub:"افزودن اشتراک",
  test_real:"تست تأخیر واقعی (sing-box)",test_tcp:"تست TCP (سریع)",test_sel:"فقط انتخاب‌شده‌ها",test_all:"همه",test_cancel:"لغو تست",
+ empty_speed:"هیچ سروری برای تست سرعت در فهرست فعلی نیست",test_speed:"تست سرعت",test_spd_all:"همه سرورها",ctx_speed:"تست سرعت (پینگ → بهترین پینگ اول)",c_speed:"سرعت",spd_fail:"خطا",
+ spd_skip_tip:"پینگ این سرور -1 است؛ طبق قانون تست سرعت نگرفته است",
+ spd_url_ph:"https://speed.cloudflare.com/__down?bytes={bytes}",
+ spd_url_hint:"{bytes} در آدرس با سقف بایت هر سرور جایگزین می‌شود (مثلاً bytes=2097152). علاوه بر هدر Range، خود برنامه هم پس از دریافت حداکثر سقف بایت یا رسیدن به سقف زمان، دانلود را قطع می‌کند؛ حتی اگر سایت به Range توجه نکند هم پکت‌های اضافه دانلود نمی‌شوند. سرعت به Mbps (مگابیت بر ثانیه) نمایش داده می‌شود.",
+ spd_flow_note:"ترتیب اجرا: ۱) اول از همه موارد انتخاب‌شده پینگ واقعی گرفته می‌شود ۲) هر کدام که پینگ -1 بگیرند کاملاً از تست سرعت حذف می‌شوند ۳) بقیه یکی‌یکی (نه همزمان) و به ترتیب بهترین (کمترین) پینگ به بیشترین تست سرعت می‌شوند. هیچ فایلی روی دیسک ذخیره نمی‌شود.",
+ spd_cap_live:"سقف مصرف اینترنت: حداکثر {mb} مگابایت و حداکثر {sec} ثانیه برای هر سرور. بدترین حالت برای {n} سرور: {worst} مگابایت (کمتر می‌شود چون سرورهای پینگ -1 اصلاً دانلود نمی‌کنند).",
+ spd_phase_ping:"مرحله ۱ از ۲ — در حال پینگ واقعی گرفتن از سرورهای انتخاب‌شده… (تست سرعت بعد از پینگ شروع می‌شود)",
+ spd_phase_speed:"مرحله ۲ از ۲ — تست سرعت یکی‌یکی از بهترین پینگ ({done}/{total}) · سرورهای پینگ -1 رد شده‌اند · سقف هر سرور: {mb} مگابایت",
+ spd_confirm:"سقف بدترین حالت مصرف اینترنت برای {n} سرور حدود {total} مگابایت است ({mb} مگابایت برای هر سرور؛ سرورهایی که پینگشان -1 شود هیچ داده‌ای دانلود نمی‌کنند). ادامه می‌دهید؟",
+ test_speed_all_menu:"تست سرعت — همه",test_speed_sel_menu:"تست سرعت — فقط انتخاب‌شده‌ها",test_speed_vis_menu:"تست سرعت — لیست فعلی",s_spd_no_restart:"اعمال بدون راه‌اندازی مجدد هسته",
  c_name:"نام",c_type:"پروتکل",c_addr:"آدرس",c_port:"پورت",c_net:"انتقال",c_sec:"امنیت",c_group:"گروه",c_delay:"تأخیر",c_count:"تعداد",c_updated:"آخرین به‌روزرسانی",c_usage:"مصرف",c_auto:"خودکار",c_host:"مقصد",c_chain:"زنجیره",c_rule:"قانون",
  all:"همه",local:"محلی",servers_n:"سرور",selected:"انتخاب‌شده",
  ctx_connect:"اتصال / فعال‌سازی",ctx_test:"تست تأخیر",ctx_edit:"ویرایش",ctx_dup:"تکثیر",ctx_copy:"کپی لینک",ctx_qr:"نمایش QR",ctx_del:"حذف",
@@ -343,6 +355,7 @@ fa:{nav_servers:"سرورها",nav_subs:"اشتراک‌ها",nav_routing:"مس�
  s_mode:"حالت سرور",s_single:"تکی (سرور فعال)",s_auto:"خودکار (بهترین تأخیر - urltest)",s_group:"گروه خودکار",s_interval:"فاصله تست خودکار",
  s_log:"سطح لاگ",s_tun:"حالت TUN (نیاز به دسترسی root/Administrator — آزمایشی)",s_dns:"DNS",s_dns_r:"DNS از مسیر پروکسی",s_dns_d:"DNS مستقیم (local یا آدرس)",
  s_test:"تست تأخیر",s_test_url:"آدرس تست",s_test_to:"تایم‌اوت (ثانیه)",s_test_cc:"همزمانی",
+ s_speed:"تست سرعت (به ترتیب بهترین پینگ، یکی‌یکی)",s_spd_url:"آدرس تست سرعت",s_spd_mb:"حداکثر دانلود هر سرور (مگابایت)",s_spd_sec:"حداکثر زمان هر سرور (ثانیه)",
  s_core:"هسته sing-box",s_core_path:"مسیر فایل اجرایی (اختیاری)",s_install:"نصب خودکار هسته",s_core_none:"هسته پیدا نشد",
  s_sub:"اشتراک‌ها",s_sub_auto:"به‌روزرسانی خودکار اشتراک‌ها",s_ua:"User-Agent",s_autostart:"اتصال خودکار هنگام اجرای برنامه",s_bypass:"استثناهای پروکسی سیستم (دامنه/الگو)",
  s_access:"دسترسی پنل",s_token:"توکن دسترسی",s_logout:"خروج",
@@ -371,6 +384,16 @@ en:{nav_servers:"Servers",nav_subs:"Subscriptions",nav_routing:"Routing",nav_con
  add:"Add",test:"Test",update_subs:"Update subscriptions",more:"More",search:"Search…",filter:"Filter…",
  add_clip:"Paste links / import from clipboard",add_manual:"Add manually (form)",add_file:"Import from file",add_sub:"Add subscription",
  test_real:"Real delay test (sing-box)",test_tcp:"TCP ping (fast)",test_sel:"Selected only",test_all:"All",test_cancel:"Cancel test",
+ empty_speed:"No servers are available in the current list for a speed test",test_speed:"Speed test",test_spd_all:"All servers",ctx_speed:"Speed test (ping → best ping first)",c_speed:"Speed",spd_fail:"failed",
+ spd_skip_tip:"Ping was -1, so this server was skipped by the speed test",
+ spd_url_ph:"https://speed.cloudflare.com/__down?bytes={bytes}",
+ spd_url_hint:"{bytes} in the URL is replaced with the per-server byte cap (e.g. bytes=2097152). Besides sending a Range header, the app itself closes the download once the byte budget or time budget is reached — so even an origin that ignores Range cannot use extra data. Speed is shown in Mbps (megabits per second).",
+ spd_flow_note:"Order of execution: 1) real ping on all selected servers first 2) every server whose ping is -1 is completely excluded from speed testing 3) the rest are tested strictly one by one (never concurrently), from best (lowest) ping to highest. Nothing is written to disk.",
+ spd_cap_live:"Data budget: at most {mb} MB and {sec}s per server. Worst case for {n} servers: {worst} MB (lower in practice because -1 ping servers download nothing).",
+ spd_phase_ping:"Step 1 of 2 — Running real ping on the selected servers… (speed test starts after ping)",
+ spd_phase_speed:"Step 2 of 2 — Sequential speed test, best ping first ({done}/{total}) · -1 ping servers skipped · max {mb} MB per server",
+ spd_confirm:"Worst-case data usage for {n} servers is about {total} MB ({mb} MB per server; servers with -1 ping download nothing). Continue?",
+ test_speed_all_menu:"Speed test — All",test_speed_sel_menu:"Speed test — Selected only",test_speed_vis_menu:"Speed test — Current list",s_spd_no_restart:"Applied without restarting the core",
  c_name:"Name",c_type:"Protocol",c_addr:"Address",c_port:"Port",c_net:"Transport",c_sec:"Security",c_group:"Group",c_delay:"Delay",c_count:"Count",c_updated:"Last update",c_usage:"Usage",c_auto:"Auto",c_host:"Destination",c_chain:"Chain",c_rule:"Rule",
  all:"All",local:"Local",servers_n:"servers",selected:"selected",
  ctx_connect:"Connect / activate",ctx_test:"Test delay",ctx_edit:"Edit",ctx_dup:"Duplicate",ctx_copy:"Copy link",ctx_qr:"Show QR",ctx_del:"Delete",
@@ -393,6 +416,7 @@ en:{nav_servers:"Servers",nav_subs:"Subscriptions",nav_routing:"Routing",nav_con
  s_mode:"Server mode",s_single:"Single (active server)",s_auto:"Auto (lowest latency - urltest)",s_group:"Auto group",s_interval:"Auto test interval",
  s_log:"Log level",s_tun:"TUN mode (needs root/Administrator — experimental)",s_dns:"DNS",s_dns_r:"Remote DNS (via proxy)",s_dns_d:"Direct DNS (local or address)",
  s_test:"Delay test",s_test_url:"Test URL",s_test_to:"Timeout (s)",s_test_cc:"Concurrency",
+ s_speed:"Speed test (one by one, best ping first)",s_spd_url:"Speed test URL",s_spd_mb:"Max download per server (MB)",s_spd_sec:"Max time per server (seconds)",
  s_core:"sing-box core",s_core_path:"Executable path (optional)",s_install:"Install core automatically",s_core_none:"Core not found",
  s_sub:"Subscriptions",s_sub_auto:"Auto-update subscriptions",s_ua:"User-Agent",s_autostart:"Connect automatically when the app starts",s_bypass:"System-proxy bypass (domains/patterns)",
  s_access:"Panel access",s_token:"Access token",s_logout:"Log out",
@@ -485,12 +509,12 @@ addEventListener("mousedown",e=>{if(!e.target.closest(".menu"))document.querySel
 addEventListener("scroll",()=>document.querySelectorAll(".menu").forEach(m=>m.remove()),true);
 
 /* ======================================================= state */
-const S={servers:[],subs:[],settings:{},core:{},active:null,sel:new Set(),group:"all",q:"",sort:{k:null,dir:1},testing:false,rules:[],stats:{},speeds:{up:[],down:[]},session:{up:0,down:0},ipText:"—"};
-const COLS=[["name","c_name"],["proto","c_type"],["host","c_addr"],["port","c_port"],["network","c_net"],["security","c_sec"],["sub","c_group"],["delay","c_delay"]];
+const S={servers:[],subs:[],settings:{},core:{},active:null,sel:new Set(),group:"all",q:"",sort:{k:null,dir:1},testing:false,testMode:null,speedPhase:null,speedCur:null,speedDone:0,speedTotal:0,rules:[],stats:{},speeds:{up:[],down:[]},session:{up:0,down:0},ipText:"—"};
+const COLS=[["name","c_name"],["proto","c_type"],["host","c_addr"],["port","c_port"],["network","c_net"],["security","c_sec"],["sub","c_group"],["delay","c_delay"],["speed","c_speed"]];
 
 async function loadState(){
   const st=await api("GET","/state");
-  S.core=st.core;S.settings=st.settings;S.active=st.active;S.subs=st.subscriptions;S.stats=st.stats||{};S.testing=st.testing;
+  S.core=st.core;S.settings=st.settings;S.active=st.active;S.subs=st.subscriptions;S.stats=st.stats||{};S.testing=st.testing;S.testMode=st.test_mode||null;
   renderTop();renderTabs();if($("p-subs").classList.contains("on"))renderSubs();
 }
 async function loadServers(){S.servers=await api("GET","/servers");const ids=new Set(S.servers.map(s=>s.id));for(const i of [...S.sel])if(!ids.has(i))S.sel.delete(i);renderServers()}
@@ -567,7 +591,10 @@ function visible(){
   let l=S.servers;
   if(S.group==="local")l=l.filter(s=>!s.sub);else if(S.group!=="all")l=l.filter(s=>s.sub===S.group);
   const q=S.q.trim().toLowerCase();if(q)l=l.filter(s=>(s.name+" "+s.host+" "+s.proto+" "+s.network).toLowerCase().includes(q));
-  if(S.sort.k){const k=S.sort.k,d=S.sort.dir;l=[...l].sort((a,b)=>{let x=a[k],y=b[k];
+  if(S.sort.k){const k=S.sort.k,d=S.sort.dir;l=[...l].sort((a,b)=>{
+    if(k==="speed"){const okA=typeof a.speed==="number"&&a.speed>=0,okB=typeof b.speed==="number"&&b.speed>=0;
+      if(okA!==okB)return okA?-1:1;if(!okA)return 0;return (a.speed>b.speed?1:a.speed<b.speed?-1:0)*d}
+    let x=a[k],y=b[k];
     if(k==="delay"){const f=v=>v==null?1e9:v<0?1e8:v;x=f(x);y=f(y)}else if(k==="sub"){x=groupName(x);y=groupName(y)}
     return (x>y?1:x<y?-1:0)*d})}
   return l;
@@ -579,9 +606,35 @@ function msPill(ms,err){
 }
 function renderActMs(){const el=$("sActMs");if(!el)return;const a=S.servers.find(s=>s.id===S.active);el.innerHTML=a?msPill(a.delay,a.error):""}
 function delayCell(s){
-  if(S.testing&&s.delay==null)return `<span class="spin"></span>`;
+  if(S.testing&&(S.testMode!=="speed"||S.speedPhase!=="speed")&&s.delay==null)return `<span class="spin"></span>`;
   if(s.delay==null)return `<span class="hint">—</span>`;
   return msPill(s.delay,s.error);
+}
+function speedCell(s){
+  if(S.speedPhase==="speed"&&S.speedCur===s.id){
+    if(s._liveSpd!=null)return `<span class="ms ok" style="direction:ltr">${Number(s._liveSpd).toFixed(2)} Mbps</span>`;
+    return `<span class="spin"></span>`;
+  }
+  if(s.speed!=null&&s.speed>=0){
+    const cls=s.speed>=30?"ms ok":s.speed>=10?"ms mid":"mono";
+    return `<span class="${cls}" style="${cls==="mono"?"direction:ltr":"direction:ltr"}">${s.speed} Mbps</span>`;
+  }
+  if(s.speed!=null&&s.speed<0)return `<span class="ms bad" title="${esc(s.speed_error||"")}">${t("spd_fail")}</span>`;
+  return `<span class="hint" ${s.delay===-1?`title="${esc(t("spd_skip_tip"))}"`:""}>—</span>`;
+}
+function renderRowCells(id){
+  const s=S.servers.find(x=>x.id===id);if(!s)return;
+  const tr=$("tbody").querySelector(`tr[data-id="${id}"]`);if(!tr)return;
+  const dc=tr.querySelector('td[data-col="delay"]'),sc=tr.querySelector('td[data-col="speed"]');
+  if(dc)dc.innerHTML=delayCell(s);if(sc)sc.innerHTML=speedCell(s);
+}
+function renderSpeedBar(){
+  const bar=$("spdBar");if(!bar)return;
+  if(S.speedPhase&&(S.testing||S.speedPhase==="speed")){
+    const mb=Number(S.settings.speed_test_mb||2);
+    bar.style.display="block";
+    bar.textContent=S.speedPhase==="ping"?t("spd_phase_ping"):t("spd_phase_speed",{done:S.speedDone,total:S.speedTotal,mb});
+  }else bar.style.display="none";
 }
 function emptyState(matched){
   if(matched)return `<div class="e-ico">${ICON.search}</div><h3>${t("no_match")}</h3><div class="e-desc">${t("no_match_hint")}</div>`;
@@ -593,7 +646,7 @@ function emptyState(matched){
 function renderServers(){
   const sortTh=([k,l])=>`<th data-k="${k}">${t(l)}${S.sort.k===k?(S.sort.dir>0?" ▴":" ▾"):""}</th>`;
   $("thead").innerHTML=`<th style="width:34px"><input type="checkbox" id="selAll" class="chk"></th><th style="width:20px"></th>`+
-    COLS.slice(0,7).map(sortTh).join("")+`<th class="acts-h"></th>`+sortTh(COLS[7]);
+    COLS.slice(0,7).map(sortTh).join("")+`<th class="acts-h"></th>`+sortTh(COLS[7])+sortTh(COLS[8]);
   const l=visible();
   $("tbody").innerHTML=l.map(s=>{
     const cell=k=>k==="name"?`<td class="nm" title="${esc(s.name)}"><bdi>${esc(s.name)}</bdi></td>`
@@ -606,7 +659,8 @@ function renderServers(){
     <td><input type="checkbox" ${S.sel.has(s.id)?"checked":""}></td><td>${s.id===S.active?`<span class="dot ${S.core.running?"on":""}" style="background:${S.core.running?"":"var(--acc)"}"></span>`:""}</td>
     ${COLS.slice(0,7).map(([k])=>cell(k)).join("")}
     <td class="acts"><button class="ibtn" data-a="conn" title="${t("act_connect")}">${ICON.play}</button><button class="ibtn" data-a="more" title="${t("act_more")}">${ICON.dots}</button></td>
-    <td>${delayCell(s)}</td></tr>`}).join("");
+    <td data-col="delay">${delayCell(s)}</td><td data-col="speed">${speedCell(s)}</td></tr>`}).join("");
+  renderSpeedBar();
   const em=$("empty");
   em.style.display=l.length?"none":"flex";
   em.innerHTML=emptyState(S.servers.length>0);
@@ -629,7 +683,7 @@ $("tbody").addEventListener("dblclick",e=>{const tr=e.target.closest("tr");if(tr
 $("tbody").addEventListener("contextmenu",e=>{const tr=e.target.closest("tr");if(!tr)return;e.preventDefault();rowMenu(e.clientX,e.clientY,tr.dataset.id)});
 function rowMenu(x,y,id){
   const targets=S.sel.size>1&&S.sel.has(id)?[...S.sel]:[id];
-  ctxMenu(x,y,[{label:t("ctx_connect"),fn:()=>activate(id)},{label:t("ctx_test"),fn:()=>runTest(targets,"real")},"-",
+  ctxMenu(x,y,[{label:t("ctx_connect"),fn:()=>activate(id)},{label:t("ctx_test"),fn:()=>runTest(targets,"real")},{label:t("ctx_speed"),fn:()=>runTest(targets,"speed")},"-",
    {label:t("ctx_edit"),fn:()=>editServer(id)},{label:t("ctx_dup"),fn:()=>guard(async()=>{await api("POST",`/servers/${id}/duplicate`);await loadServers();renderTabs()})},
    {label:t("ctx_copy"),fn:()=>copyText(S.servers.find(s=>s.id===id).link)},{label:t("ctx_qr"),fn:()=>showQR(id)},"-",
    {label:t("ctx_del")+(targets.length>1?` (${targets.length})`:""),cls:"red",fn:()=>delServers(targets)}]);
@@ -643,7 +697,20 @@ async function showQR(id){const r=await api("GET",`/servers/${id}/qr`,undefined,
   modal(S.servers.find(s=>s.id===id).name,`<div class="qr"><img src="data:image/svg+xml;base64,${btoa(svg)}"></div>`,[{label:t("close")}])}
 
 /* test */
-function runTest(ids,mode){return guard(async()=>{await api("POST","/servers/test",{ids,mode});S.testing=true;await loadServers()})}
+function runTest(ids,mode){return guard(async()=>{
+  const list=(ids||[]).slice();
+  if(mode==="speed"){
+    if(!list.length){toast(t("empty_speed"),true);return}
+    const n=list.length;
+    const mb=Number(S.settings.speed_test_mb||2);
+    const total=Math.round(n*mb*10)/10;
+    if(total>40&&!confirm(t("spd_confirm",{n,mb,total})))return;
+    S.speedPhase="ping";S.speedCur=null;S.speedDone=0;S.speedTotal=n;
+  }else{S.speedPhase=null;S.speedCur=null}
+  await api("POST","/servers/test",{ids:list,mode});
+  S.testing=true;S.testMode=mode;
+  renderSpeedBar();await loadServers();
+})}
 $("testBtn").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();const sel=[...S.sel];
   const items=[];
   if(S.testing)items.push({label:t("test_cancel"),cls:"red",fn:()=>guard(()=>api("POST","/servers/test/cancel"))},"-");
@@ -652,7 +719,12 @@ $("testBtn").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();const s
   if(sel.length)items.push({label:`${t("test_real")} — ${t("test_sel")} (${sel.length})`,fn:()=>runTest(sel,"real")});
   items.push("-",{label:`${t("test_tcp")} — ${t("all")}`,fn:()=>runTest(S.group==="all"?[]:vis,"tcp")});
   if(sel.length)items.push({label:`${t("test_tcp")} — ${t("test_sel")} (${sel.length})`,fn:()=>runTest(sel,"tcp")});
+  items.push("-");
+  if(sel.length)items.push({label:`⚡ ${t("test_speed_sel_menu")} (${sel.length})`,fn:()=>runTest(sel,"speed")});
+  items.push({label:`⚡ ${S.group!=="all"?t("test_speed_vis_menu"):t("test_speed_all_menu")}`,fn:()=>runTest(vis,"speed")});
   ctxMenu(r.left,r.bottom+4,items)};
+// Dedicated speed-test button: tests selected rows when any are selected, otherwise the current list.
+$("spdBtn").onclick=()=>{if(S.testing){guard(()=>api("POST","/servers/test/cancel"));return}const sel=[...S.sel];runTest(sel.length?sel:visible().map(s=>s.id),"speed")};
 
 /* add menu */
 $("addBtn").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();
@@ -825,13 +897,17 @@ function renderSettings(){
   <div class="card sec"><h2>${t("s_mode")}</h2>${SEL("mode",t("s_mode"),[["single",t("s_single")],["auto",t("s_auto")]])}
     <div class="row2">${SEL("auto_group",t("s_group"),[["",t("all")],["local",t("local")],...S.subs.map(x=>[x.id,x.name])])}${N("auto_interval",t("s_interval"))}</div></div>
   <div class="card sec"><h2>${t("s_dns")}</h2><div class="row2">${N("dns_remote",t("s_dns_r"))}${N("dns_direct",t("s_dns_d"))}</div></div>
-  <div class="card sec"><h2>${t("s_test")}</h2>${N("test_url",t("s_test_url"))}<div class="row2">${N("test_timeout",t("s_test_to"),"number")}${N("test_concurrency",t("s_test_cc"),"number")}</div></div>
+   <div class="card sec"><h2>${t("s_test")}</h2>${N("test_url",t("s_test_url"))}<div class="row2">${N("test_timeout",t("s_test_to"),"number")}${N("test_concurrency",t("s_test_cc"),"number")}</div></div>
+   <div class="card sec"><h2>${t("s_speed")}</h2>${N("speed_test_url",t("s_spd_url"))}<div class="hint">${t("spd_url_hint")}</div><div class="row2">${N("speed_test_mb",t("s_spd_mb"),"number")}${N("speed_test_seconds",t("s_spd_sec"),"number")}</div><div class="hint">${t("spd_flow_note")}</div><div class="hint" id="spdBudgetHint"></div></div>
   <div class="card sec"><h2>${t("sysproxy")} / TUN</h2><label class="f">${t("s_bypass")}<textarea data-s="bypass_domains" rows="2">${esc(s.bypass_domains||"")}</textarea></label>${K("tun",t("s_tun"))}${SEL("log_level",t("s_log"),["trace","debug","info","warn","error"].map(x=>[x,x]))}</div>
   <div class="card sec"><h2>${t("s_core")}</h2><div class="hint">${c.available?esc(c.version||"")+" — "+esc(c.path||""):t("s_core_none")}</div>
     ${N("core_path",t("s_core_path"))}<div><button class="btn" id="instBtn" ${c.installing?"disabled":""}>${t("s_install")}</button></div></div>
   <div class="card sec"><h2>${t("s_sub")}</h2>${K("sub_auto_update",t("s_sub_auto"))}${N("sub_user_agent",t("s_ua"))}</div>
   <div class="card sec"><h2>${t("s_access")}</h2><div class="hint">${t("s_token")}: <span class="mono">${esc(token.slice(0,4))}••••</span></div><div><button class="btn" id="logoutBtn">${t("s_logout")}</button></div></div>
   <div><button class="btn pri" id="setSave">${t("save_apply")}</button></div>`;
+  const updateBudget=()=>{const mb=Number($("setForm").querySelector('[data-s="speed_test_mb"]').value)||2,sec=Number($("setForm").querySelector('[data-s="speed_test_seconds"]').value)||8,n=visible().length;$("spdBudgetHint").textContent=t("spd_cap_live",{mb,sec,n,worst:Math.round(n*mb*10)/10})};
+  $("setForm").querySelectorAll('[data-s="speed_test_mb"],[data-s="speed_test_seconds"]').forEach(i=>i.addEventListener("input",updateBudget));updateBudget();
+  const speedUrl=$("setForm").querySelector('[data-s="speed_test_url"]');speedUrl.placeholder=t("spd_url_ph");
   $("setSave").onclick=()=>guard(async()=>{const p={};document.querySelectorAll("[data-s]").forEach(i=>{const k=i.dataset.s;p[k]=i.type==="checkbox"?i.checked:i.type==="number"?+i.value:i.value});
     S.settings=await api("PUT","/settings",p);toast(t("s_saved"));await loadState()});
   $("instBtn").onclick=()=>guard(async()=>{$("instBtn").disabled=true;toast("…");try{const r=await api("POST","/core/install");toast(r.version)}finally{await loadState();renderSettings()}});
@@ -870,8 +946,12 @@ function connectWS(){
     else if(m.t==="log")addLog(m);
     else if(m.t==="state")loadState();
     else if(m.t==="servers")loadServers().then(renderTabs);
-    else if(m.t==="delay"){const s=S.servers.find(x=>x.id===m.id);if(s){s.delay=m.delay;s.error=m.error;const tr=$("tbody").querySelector(`tr[data-id="${m.id}"]`);if(tr)tr.lastElementChild.innerHTML=delayCell(s);if(m.id===S.active)renderActMs()}}
-    else if(m.t==="test_done"){S.testing=false;if(!m.ok&&m.error)toast(m.error,true);loadServers()}};
+    else if(m.t==="test_phase"){S.speedPhase=m.phase;S.speedCur=null;S.speedDone=0;S.speedTotal=m.total||0;renderServers()}
+    else if(m.t==="speed_start"){S.speedCur=m.id;const s=S.servers.find(x=>x.id===m.id);if(s)s._liveSpd=null;renderRowCells(m.id);renderSpeedBar()}
+    else if(m.t==="speed_live"){const s=S.servers.find(x=>x.id===m.id);if(s){s._liveSpd=m.speed;renderRowCells(m.id)}}
+    else if(m.t==="delay"){const s=S.servers.find(x=>x.id===m.id);if(s){s.delay=m.delay;s.error=m.error;const tr=$("tbody").querySelector(`tr[data-id="${m.id}"]`);const dc=tr&&tr.querySelector('td[data-col="delay"]');if(dc)dc.innerHTML=delayCell(s);if(m.id===S.active)renderActMs()}}
+    else if(m.t==="speed"){const s=S.servers.find(x=>x.id===m.id);if(s){s.speed=m.speed;s.speed_error=m.speed_error;s._liveSpd=null;S.speedDone++;renderRowCells(m.id);renderSpeedBar()}}
+    else if(m.t==="test_done"){S.testing=false;S.speedPhase=null;S.speedCur=null;S.testMode=null;renderServers();if(!m.ok&&m.error)toast(m.error,true);loadServers()}};
   ws.onclose=ev=>{if(ev.code===4401){login().then(connectWS);return}if(!S.core.running){pushSpeed(0,0)}setTimeout(connectWS,Math.min(8000,1000*++wsRetry))};
 }
 

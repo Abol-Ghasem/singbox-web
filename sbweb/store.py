@@ -28,6 +28,9 @@ DEFAULT_SETTINGS = {
     "test_url": "https://www.gstatic.com/generate_204",
     "test_timeout": 8,
     "test_concurrency": 4,
+    "speed_test_url": "https://speed.cloudflare.com/__down?bytes={bytes}",  # {bytes} = per-server byte budget
+    "speed_test_mb": 2,            # max MB downloaded per server (hard client-side cap, even if Range is ignored)
+    "speed_test_seconds": 8,       # max seconds spent on one server's download
     "core_path": "",
     "sub_auto_update": True,
     "sub_user_agent": "v2rayN/7.0",

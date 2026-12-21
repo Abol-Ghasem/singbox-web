@@ -67,3 +67,15 @@ tests/              pytest (با یک sing-box جعلی، فقط برای تست
 ## English (short)
 
 A v2rayN-style web UI on top of `singbox2proxy` + sing-box: server list/groups, subscriptions (auto-update), real-delay & TCP tests, system-proxy mode, routing presets (incl. “bypass Iran”) + custom rules, auto (urltest) mode, TUN, live traffic/logs/connections, QR, backup. `pip install -r requirements.txt && python run.py`. Token-protected API; binds to localhost by default.
+
+## تست سرعت
+
+تست سرعت ابتدا برای همهٔ سرورهای انتخاب‌شده یک پینگ واقعی و تازه می‌گیرد. سرورهایی که نتیجهٔ پینگشان `-1` باشد کاملاً رد می‌شوند؛ بقیه به‌ترتیب کمترین پینگ تا بیشترین پینگ، یکی‌یکی تست می‌شوند. تست با هستهٔ موقت و جداگانهٔ sing-box و پراکسی loopback انجام می‌شود؛ از هستهٔ اصلی یا پراکسی سیستم استفاده نمی‌کند. نتیجه در ستون سرعت برحسب Mbps نمایش داده می‌شود و قابل مرتب‌سازی است.
+
+در تنظیمات می‌توانید نشانی دانلود را تعیین کنید (پیش‌فرض: `https://speed.cloudflare.com/__down?bytes={bytes}`)، سقف دانلود هر سرور را از ۰٫۵ تا ۵۰ مگابایت (پیش‌فرض ۲) و سقف زمانی را از ۱ تا ۶۰ ثانیه (پیش‌فرض ۸) تنظیم کنید. `{bytes}` با سقف بایت جایگزین می‌شود. برنامه علاوه بر `Range`، دریافت را با سقف واقعی بایت و مهلت زمانی قطع می‌کند و `Accept-Encoding: identity` می‌فرستد تا فشرده‌سازی gzip نتیجه را منحرف نکند. بدترین مصرف برای N سرور انتخابی تقریباً `N × speed_test_mb` مگابایت است؛ سرورهای با پینگ `-1` مصرف دانلود ندارند.
+
+### English — Speed test
+
+The speed test first runs a fresh real ping on every selected server, skips all servers with ping `-1`, then tests the remaining servers sequentially from lowest to highest ping. It uses an isolated temporary sing-box core and loopback-only proxy; it never uses the main core or the system proxy. Results are persisted and shown in a sortable Mbps column.
+
+Settings: `speed_test_url` defaults to `https://speed.cloudflare.com/__down?bytes={bytes}`; `{bytes}` is replaced with the byte cap. `speed_test_mb` defaults to 2 MB (range 0.5–50), and `speed_test_seconds` defaults to 8 seconds (range 1–60). A hard client-side byte cap, `Range`, stream close and wall-clock limit prevent extra downloads even if the origin ignores Range. `Accept-Encoding: identity` avoids gzip inflating reported numbers. Worst-case data use is approximately `N × speed_test_mb` MB for N selected servers; ping `-1` servers are excluded.
