@@ -286,7 +286,8 @@ class CoreManager:
 
     async def _wait_ready(self, proc, port, secret, timeout):
         end = time.time() + timeout
-        async with httpx.AsyncClient(timeout=1.5) as c:
+        # trust_env=False: talks to localhost only, must never be hijacked by HTTP(S)_PROXY env vars
+        async with httpx.AsyncClient(timeout=1.5, trust_env=False) as c:
             while time.time() < end:
                 if proc.poll() is not None:
                     tail = " | ".join(x["line"] for x in list(self.logs)[-4:])
@@ -336,7 +337,7 @@ class CoreManager:
         last_flush = time.time()
         while True:
             try:
-                async with httpx.AsyncClient(timeout=None) as c:
+                async with httpx.AsyncClient(timeout=None, trust_env=False) as c:
                     async with c.stream("GET", f"http://127.0.0.1:{port}/traffic", headers={"Authorization": f"Bearer {secret}"}) as r:
                         async for line in r.aiter_lines():
                             if not line.strip():
@@ -360,7 +361,7 @@ class CoreManager:
     async def clash(self, method: str, path: str, **kw):
         if not self.running:
             raise CoreError("core is not running")
-        async with httpx.AsyncClient(timeout=10) as c:
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as c:
             r = await c.request(method, self.clash_url(path), headers=self.headers(), **kw)
             return r
 
@@ -404,6 +405,122 @@ class CoreManager:
         await asyncio.gather(*(one(s) for s in items))
         return res
 
+    @staticmethod
+    def _is_timeout(res: dict) -> bool:
+        """True when a delay result looks like a timeout (retry-worthy), not a definitive failure."""
+        try:
+            delay = int(res.get("delay", -1))
+        except (TypeError, ValueError):
+            delay = -1
+        return delay < 0 and "timeout" in str(res.get("error") or "").lower()
+
+    async def _run_check(self, exe: str, cfg: dict) -> str:
+        """Run `sing-box check` on a throw-away config. Returns '' when OK, else the error text."""
+        tmp = tempfile.mkdtemp(prefix="sbcheck-")
+        try:
+            cfg_path = os.path.join(tmp, "c.json")
+            Path(cfg_path).write_text(json.dumps(cfg), "utf-8")
+            chk = await asyncio.to_thread(
+                subprocess.run, [exe, "check", "-c", cfg_path],
+                capture_output=True, text=True, timeout=30, creationflags=CREATE_NO_WINDOW)
+            if chk.returncode == 0:
+                return ""
+            return (chk.stderr or chk.stdout or "config check failed").strip()[-400:]
+        except Exception as e:  # noqa: BLE001
+            return f"config check failed: {e}"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    async def _isolate_bad_outbounds(self, exe: str, items: list[dict], ver: tuple) -> tuple[list[dict], dict[str, str]]:
+        """Find the outbounds the core refuses to load by bisecting the batch.
+
+        A single bad link used to make the whole temporary core fail at startup, which
+        marked EVERY server in the batch as failed ("timeout"). Returns (good, {id: error}).
+        """
+        async def check_group(group: list[dict]) -> str:
+            cfg, errs = configgen.build_test_config({s["id"]: s["link"] for s in group}, ver, free_port(), secrets.token_hex(8))
+            if errs:
+                return next(iter(errs.values()))
+            return await self._run_check(exe, cfg)
+
+        err = await check_group(items)
+        if not err:
+            return list(items), {}
+        # if even a trivial config fails, the checker itself is broken — don't blame the links
+        control = {"log": {"level": "error"}, "outbounds": [{"type": "direct", "tag": "t-control"}], "route": {"final": "direct"}}
+        if await self._run_check(exe, control):
+            raise CoreError(f"config check failed: {err}")
+
+        async def split(group: list[dict]) -> tuple[list[dict], dict[str, str]]:
+            e = await check_group(group)
+            if not e:
+                return list(group), {}
+            if len(group) == 1:
+                return [], {group[0]["id"]: e}
+            mid = len(group) // 2
+            g1, b1 = await split(group[:mid])
+            g2, b2 = await split(group[mid:])
+            return g1 + g2, {**b1, **b2}
+
+        return await split(items)
+
+    async def _delay_waves(self, proc, port: int, secret: str, items: list[dict],
+                           timeout_ms: int, url: str, conc: int, results: dict):
+        """Run Clash-API delay tests in waves instead of one big burst.
+
+        - staggered starts keep the connection/DNS/CPU spike small,
+        - when a wave floods with timeouts the concurrency is halved for the next wave,
+        - timeouts observed under higher concurrency get one gentle retry at low concurrency
+          (3 or fewer), which is the range that reliably works even on weak machines/lines.
+        """
+        async def run_wave(batch: list[dict], c: int, stagger: float):
+            async with httpx.AsyncClient(timeout=timeout_ms / 1000 + 5, trust_env=False) as client:
+                async def one(idx: int, s: dict):
+                    if stagger and idx:
+                        await asyncio.sleep(idx * stagger)
+                    tag = up.quote(f"t-{s['id']}", safe="")
+                    try:
+                        r = await client.get(f"http://127.0.0.1:{port}/proxies/{tag}/delay",
+                                             params={"url": url, "timeout": timeout_ms},
+                                             headers={"Authorization": f"Bearer {secret}"})
+                        try:
+                            j = r.json()
+                        except Exception:  # noqa: BLE001
+                            j = {}
+                        if r.status_code == 200 and "delay" in j:
+                            res = {"delay": int(j["delay"]), "error": ""}
+                        else:
+                            res = {"delay": -1, "error": str(j.get("message") or f"HTTP {r.status_code}")[:200]}
+                    except Exception as e:  # noqa: BLE001
+                        err = type(e).__name__
+                        if err == "ConnectError" and proc.poll() is not None:
+                            err = "core exited during test"
+                        res = {"delay": -1, "error": err}
+                    results[s["id"]] = res
+                    self.emit({"t": "delay", "id": s["id"], **res})
+                await asyncio.gather(*(one(i, s) for i, s in enumerate(batch)))
+
+        attempt_c: dict[str, int] = {}
+        pending, c, timed_out = list(items), max(1, conc), []
+        while pending:
+            batch, pending = pending[:c], pending[c:]
+            for s in batch:
+                attempt_c[s["id"]] = c
+            await run_wave(batch, c, 0.15 if c > 4 else 0)
+            missed = [s for s in batch if self._is_timeout(results.get(s["id"], {}))]
+            timed_out.extend(missed)
+            if c > 1 and len(missed) * 4 >= len(batch) * 3:   # >= 75% of the wave timed out
+                c = max(1, c // 2)
+                self.log(f"delay test: wave mostly timed out, lowering concurrency to {c}", "app")
+        retry = [s for s in timed_out if attempt_c.get(s["id"], 0) > 3]
+        if retry:
+            rc = max(1, min(c, 3))
+            self.log(f"delay test: retrying {len(retry)} timed-out server(s) at concurrency {rc}", "app")
+            pending = retry
+            while pending:
+                batch, pending = pending[:rc], pending[rc:]
+                await run_wave(batch, rc, 0.2)
+
     async def test_real(self, items: list[dict]) -> dict:
         """Real delay through sing-box (Clash API /proxies/{tag}/delay) using a temporary core."""
         exe = self.find_executable()
@@ -413,18 +530,28 @@ class CoreManager:
         ver = await asyncio.to_thread(self.version, exe)
         timeout_ms = int(float(st.get("test_timeout", 8)) * 1000)
         url = st.get("test_url") or "https://www.gstatic.com/generate_204"
-        conc = int(st.get("test_concurrency", 12))
+        conc = max(1, min(64, int(st.get("test_concurrency", 12))))
         results: dict = {}
         for i in range(0, len(items), 150):   # chunk so a single core never loads thousands of outbounds
             chunk = items[i:i + 150]
             port, secret = free_port(), secrets.token_hex(8)
-            cfg, errors = configgen.build_test_config({s["id"]: s["link"] for s in chunk}, ver, port, secret)
+            _, errors = configgen.build_test_config({s["id"]: s["link"] for s in chunk}, ver, port, secret)
             for sid, err in errors.items():
                 results[sid] = {"delay": -1, "error": err}
                 self.emit({"t": "delay", "id": sid, **results[sid]})
             valid = [s for s in chunk if s["id"] not in errors]
             if not valid:
                 continue
+            # cut out whatever the core refuses to load, so one bad link can't fail the whole batch
+            good, bad = await self._isolate_bad_outbounds(exe, valid, ver)
+            for sid, err in bad.items():
+                results[sid] = {"delay": -1, "error": str(err)[:200]}
+                self.emit({"t": "delay", "id": sid, **results[sid]})
+            if bad:
+                self.log(f"delay test: {len(bad)} config(s) rejected by the core; testing the rest", "app")
+            if not good:
+                continue
+            cfg, _ = configgen.build_test_config({s["id"]: s["link"] for s in good}, ver, port, secret)
             tmp = tempfile.mkdtemp(prefix="sbtest-")
             cfg_path = os.path.join(tmp, "c.json")
             Path(cfg_path).write_text(json.dumps(cfg), "utf-8")
@@ -439,28 +566,11 @@ class CoreManager:
                 try:
                     await self._wait_ready(proc, port, secret, 15)
                 except CoreError as e:
-                    for s in valid:
+                    for s in good:
                         results[s["id"]] = {"delay": -1, "error": str(e)[:200]}
                         self.emit({"t": "delay", "id": s["id"], **results[s["id"]]})
                     continue
-                sem = asyncio.Semaphore(conc)
-                async with httpx.AsyncClient(timeout=timeout_ms / 1000 + 5) as c:
-                    async def one(s):
-                        async with sem:
-                            tag = up.quote(f"t-{s['id']}", safe="")
-                            try:
-                                r = await c.get(f"http://127.0.0.1:{port}/proxies/{tag}/delay",
-                                                params={"url": url, "timeout": timeout_ms},
-                                                headers={"Authorization": f"Bearer {secret}"})
-                                j = r.json()
-                                if r.status_code == 200 and "delay" in j:
-                                    results[s["id"]] = {"delay": int(j["delay"]), "error": ""}
-                                else:
-                                    results[s["id"]] = {"delay": -1, "error": str(j.get("message", "failed"))[:200]}
-                            except Exception as e:  # noqa: BLE001
-                                results[s["id"]] = {"delay": -1, "error": type(e).__name__}
-                            self.emit({"t": "delay", "id": s["id"], **results[s["id"]]})
-                    await asyncio.gather(*(one(s) for s in valid))
+                await self._delay_waves(proc, port, secret, good, timeout_ms, url, conc, results)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
