@@ -231,6 +231,8 @@ def test_real_retries_timed_out_servers(env):
 def test_real_backs_off_when_wave_floods_with_timeouts(env):
     """A wave that floods with timeouts halves the concurrency for the next waves."""
     c, app = env
+    # use a high concurrency explicitly: with it, a flooded wave must halve the concurrency
+    assert c.put("/api/settings", json={"test_concurrency": 12}).status_code == 200
     links = [vless("ok1.example.com", "OK1"), vless("ok2.example.com", "OK2")]
     links += [vless(f"flaky{i}.example.com", f"F{i}") for i in range(1, 11)]
     c.post("/api/servers/import", json={"text": "\n".join(links)})

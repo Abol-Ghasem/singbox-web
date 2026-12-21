@@ -566,8 +566,11 @@ class CoreManager:
                 try:
                     await self._wait_ready(proc, port, secret, 15)
                 except CoreError as e:
+                    tail = " | ".join(out_lines)
+                    msg = f"{e}: {tail}" if tail else str(e)
+                    self.log(f"real-delay batch failed to start: {msg}", "app")
                     for s in good:
-                        results[s["id"]] = {"delay": -1, "error": str(e)[:200]}
+                        results[s["id"]] = {"delay": -1, "error": msg[:200]}
                         self.emit({"t": "delay", "id": s["id"], **results[s["id"]]})
                     continue
                 await self._delay_waves(proc, port, secret, good, timeout_ms, url, conc, results)

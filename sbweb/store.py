@@ -27,7 +27,7 @@ DEFAULT_SETTINGS = {
     "dns_direct": "local",
     "test_url": "https://www.gstatic.com/generate_204",
     "test_timeout": 8,
-    "test_concurrency": 12,
+    "test_concurrency": 4,
     "core_path": "",
     "sub_auto_update": True,
     "sub_user_agent": "v2rayN/7.0",
