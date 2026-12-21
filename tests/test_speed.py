@@ -266,6 +266,25 @@ def test_speed_flow_ping_sort_sequential_skip_minus1(env, origin):
     assert saved_sp["P20"] == after["P20"]["speed"] and saved_sp["DEAD"] is None
 
 
+def test_speed_single_server_runs_download_after_successful_ping(env, origin):
+    c, app = env
+    c.put("/api/settings", json={
+        "speed_test_url": origin["url"] + "/huge", "speed_test_mb": 0.5, "speed_test_seconds": 3,
+    })
+    c.post("/api/servers/import", json={"text": vless("solo-good.example.com", "SOLO")})
+    server = c.get("/api/servers").json()[0]
+
+    r = c.post("/api/servers/test", json={"ids": [server["id"]], "mode": "speed"})
+    assert r.status_code == 200 and r.json()["started"] == 1
+    wait_tests(c)
+
+    result = c.get("/api/servers").json()[0]
+    assert result["delay"] == 42  # successful/green ping
+    assert result["speed"] is not None and result["speed"] >= 0
+    requests = [e for e in read_events(app.state.fake_log) if e.get("kind") == "speed_req"]
+    assert len(requests) == 1 and requests[0]["server"] == "solo-good.example.com"
+
+
 def test_speed_strictly_one_by_one_timing(env, origin):
     c, app = env
     assert c.put("/api/settings", json={

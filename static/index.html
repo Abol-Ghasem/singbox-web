@@ -707,9 +707,13 @@ function runTest(ids,mode){return guard(async()=>{
     if(total>40&&!confirm(t("spd_confirm",{n,mb,total})))return;
     S.speedPhase="ping";S.speedCur=null;S.speedDone=0;S.speedTotal=n;
   }else{S.speedPhase=null;S.speedCur=null}
-  await api("POST","/servers/test",{ids:list,mode});
+  // Set local state before the request: a one-server speed test can finish and emit test_done
+  // before the POST response is delivered. Never overwrite that later WS state with stale true.
   S.testing=true;S.testMode=mode;
-  renderSpeedBar();await loadServers();
+  renderSpeedBar();
+  try{await api("POST","/servers/test",{ids:list,mode})}
+  catch(e){S.testing=false;S.speedPhase=null;S.speedCur=null;renderSpeedBar();throw e}
+  await loadServers();
 })}
 $("testBtn").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();const sel=[...S.sel];
   const items=[];
@@ -948,7 +952,7 @@ function connectWS(){
     else if(m.t==="servers")loadServers().then(renderTabs);
     else if(m.t==="test_phase"){S.speedPhase=m.phase;S.speedCur=null;S.speedDone=0;S.speedTotal=m.total||0;renderServers()}
     else if(m.t==="speed_start"){S.speedCur=m.id;const s=S.servers.find(x=>x.id===m.id);if(s)s._liveSpd=null;renderRowCells(m.id);renderSpeedBar()}
-    else if(m.t==="speed_live"){const s=S.servers.find(x=>x.id===m.id);if(s){s._liveSpd=m.speed;renderRowCells(m.id)}}
+    else if(m.t==="speed_live"){const s=S.servers.find(x=>x.id===m.id);if(s){s._liveSpd=m.speed;s.speed=m.speed;renderRowCells(m.id)}}
     else if(m.t==="delay"){const s=S.servers.find(x=>x.id===m.id);if(s){s.delay=m.delay;s.error=m.error;const tr=$("tbody").querySelector(`tr[data-id="${m.id}"]`);const dc=tr&&tr.querySelector('td[data-col="delay"]');if(dc)dc.innerHTML=delayCell(s);if(m.id===S.active)renderActMs()}}
     else if(m.t==="speed"){const s=S.servers.find(x=>x.id===m.id);if(s){s.speed=m.speed;s.speed_error=m.speed_error;s._liveSpd=null;S.speedDone++;renderRowCells(m.id);renderSpeedBar()}}
     else if(m.t==="test_done"){S.testing=false;S.speedPhase=null;S.speedCur=null;S.testMode=null;renderServers();if(!m.ok&&m.error)toast(m.error,true);loadServers()}};
